@@ -35,6 +35,18 @@ class ItemResponse(Item):
     id: int
 
 
+# Order models
+class Order(BaseModel):
+    customer_id: int = Field(gt=0)
+    timestamp: int = Field(ge=0)
+    notes: str | None = None
+    item_ids: list[int] = Field(min_length=1)
+
+
+class OrderResponse(Order):
+    id: int
+
+
 # Home endpoint
 @app.get("/")
 def home():
@@ -299,6 +311,235 @@ def delete_item(item_id: int):
             raise HTTPException(
                 status_code=409,
                 detail="Cannot delete an item used in existing orders."
+            ) from error
+
+    return Response(status_code=204)
+
+
+# Order helper functions
+def validate_order(conn, order):
+    """Check that the customer and menu items exist."""
+    customer = conn.execute(
+        "SELECT id FROM customers WHERE id = ?",
+        (order.customer_id,)
+    ).fetchone()
+
+    if customer is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Customer not found."
+        )
+
+    for item_id in order.item_ids:
+        item = conn.execute(
+            "SELECT id FROM items WHERE id = ?",
+            (item_id,)
+        ).fetchone()
+
+        if item is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Item {item_id} not found."
+            )
+
+
+def insert_order_items(conn, order_id, item_ids):
+    """Insert the menu items associated with an order."""
+    for item_id in item_ids:
+        conn.execute(
+            """
+            INSERT INTO order_items (order_id, item_id)
+            VALUES (?, ?)
+            """,
+            (order_id, item_id)
+        )
+
+
+# Order endpoints
+@app.post(
+    "/orders",
+    response_model=OrderResponse,
+    status_code=201
+)
+def create_order(order: Order):
+    """Create a new restaurant order."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                conn.execute("BEGIN")
+                validate_order(conn, order)
+
+                cursor = conn.execute(
+                    """
+                    INSERT INTO orders (
+                        customer_id, timestamp, notes
+                    )
+                    VALUES (?, ?, ?)
+                    """,
+                    (
+                        order.customer_id,
+                        order.timestamp,
+                        order.notes
+                    )
+                )
+
+                order_id = cursor.lastrowid
+
+                insert_order_items(
+                    conn,
+                    order_id,
+                    order.item_ids
+                )
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Order violates a database constraint."
+            ) from error
+
+    return {
+        "id": order_id,
+        "customer_id": order.customer_id,
+        "timestamp": order.timestamp,
+        "notes": order.notes,
+        "item_ids": order.item_ids
+    }
+
+
+@app.get(
+    "/orders/{order_id}",
+    response_model=OrderResponse
+)
+def get_order(order_id: int):
+    """Retrieve an order and its menu items."""
+    with closing(get_connection()) as conn:
+        with conn:
+            conn.execute("BEGIN")
+
+            order = conn.execute(
+                """
+                SELECT id, customer_id, timestamp, notes
+                FROM orders
+                WHERE id = ?
+                """,
+                (order_id,)
+            ).fetchone()
+
+            if order is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Order not found."
+                )
+
+            items = conn.execute(
+                """
+                SELECT item_id
+                FROM order_items
+                WHERE order_id = ?
+                ORDER BY id
+                """,
+                (order_id,)
+            ).fetchall()
+
+    return {
+        "id": order[0],
+        "customer_id": order[1],
+        "timestamp": order[2],
+        "notes": order[3],
+        "item_ids": [item[0] for item in items]
+    }
+
+
+@app.put(
+    "/orders/{order_id}",
+    response_model=OrderResponse
+)
+def update_order(order_id: int, order: Order):
+    """Update an existing restaurant order."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                conn.execute("BEGIN")
+
+                existing_order = conn.execute(
+                    "SELECT id FROM orders WHERE id = ?",
+                    (order_id,)
+                ).fetchone()
+
+                if existing_order is None:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Order not found."
+                    )
+
+                validate_order(conn, order)
+
+                conn.execute(
+                    """
+                    UPDATE orders
+                    SET customer_id = ?,
+                        timestamp = ?,
+                        notes = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        order.customer_id,
+                        order.timestamp,
+                        order.notes,
+                        order_id
+                    )
+                )
+
+                conn.execute(
+                    "DELETE FROM order_items WHERE order_id = ?",
+                    (order_id,)
+                )
+
+                insert_order_items(
+                    conn,
+                    order_id,
+                    order.item_ids
+                )
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Order violates a database constraint."
+            ) from error
+
+    return {
+        "id": order_id,
+        "customer_id": order.customer_id,
+        "timestamp": order.timestamp,
+        "notes": order.notes,
+        "item_ids": order.item_ids
+    }
+
+
+@app.delete(
+    "/orders/{order_id}",
+    status_code=204
+)
+def delete_order(order_id: int):
+    """Delete an order and its associated menu items."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                cursor = conn.execute(
+                    "DELETE FROM orders WHERE id = ?",
+                    (order_id,)
+                )
+
+                if cursor.rowcount == 0:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Order not found."
+                    )
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Order cannot be deleted."
             ) from error
 
     return Response(status_code=204)
