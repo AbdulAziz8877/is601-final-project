@@ -31,7 +31,7 @@ For the final project, I extended the application by storing the restaurant data
 ## 📂 Project Structure
 
 ```text
-is601-midterm-project/
+is601-final-project/
 ├── main.py
 ├── init_db.py
 ├── midterm.py
@@ -245,13 +245,13 @@ Customers and menu items that are referenced by existing orders cannot be delete
 Open a terminal and run:
 
 ```bash
-git clone https://github.com/AbdulAziz8877/is601-midterm-project.git
+git clone https://github.com/AbdulAziz8877/is601-final-project.git
 ```
 
 Navigate to the project directory:
 
 ```bash
-cd is601-midterm-project
+cd is601-final-project
 ```
 
 ### Step 2: Create a Virtual Environment
@@ -853,7 +853,7 @@ This project helped me understand how a basic Python data processing program can
 
 **Database:** SQLite
 
-**Repository:** https://github.com/AbdulAziz8877/is601-midterm-project
+**Repository:** https://github.com/AbdulAziz8877/is601-final-project
 
 ## 🎯 Conclusion
 
