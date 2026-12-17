@@ -1,100 +1,162 @@
 
-import argparse
-import json
+import sqlite3
+from contextlib import closing
+
+from fastapi import FastAPI, HTTPException, Response
+from pydantic import BaseModel, Field
+
+from init_db import get_connection
 
 
-def is_valid_phone(phone):
-    """Check whether a phone number uses xxx-xxx-xxxx format."""
-    return (
-        isinstance(phone, str)
-        and len(phone) == 12
-        and phone[3] == "-"
-        and phone[7] == "-"
-        and phone.replace("-", "").isdigit()
-    )
+app = FastAPI(
+    title="Dosa Restaurant API",
+    description="REST API for managing restaurant customers and orders.",
+    version="1.0.0"
+)
 
 
-def process_orders(orders):
-    """Collect customer details and count menu item orders."""
-    customers = {}
-    items = {}
-
-    if not isinstance(orders, list):
-        raise ValueError("Input JSON must contain a list of orders.")
-
-    for order in orders:
-        if not isinstance(order, dict):
-            continue
-
-        if "phone" in order and "name" in order:
-            phone = order["phone"]
-
-            if is_valid_phone(phone):
-                customers[phone] = order["name"]
-
-        order_items = order.get("items", [])
-
-        if not isinstance(order_items, list):
-            continue
-
-        for item in order_items:
-            if not isinstance(item, dict):
-                continue
-
-            if "name" not in item or "price" not in item:
-                continue
-
-            item_name = item["name"]
-
-            if item_name not in items:
-                items[item_name] = {
-                    "price": item["price"],
-                    "orders": 0
-                }
-
-            items[item_name]["orders"] += 1
-
-    return customers, items
+class Customer(BaseModel):
+    name: str = Field(min_length=1)
+    phone: str = Field(pattern=r"^[0-9]{3}-[0-9]{3}-[0-9]{4}$")
 
 
-def save_json(filename, data):
-    """Save data to a JSON file."""
-    with open(filename, "w", encoding="utf-8") as file:
-        json.dump(data, file, indent=4)
+class CustomerResponse(Customer):
+    id: int
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Process dosa restaurant orders"
-    )
-    parser.add_argument("filename", help="Input JSON file")
-    args = parser.parse_args()
-
-    try:
-        with open(args.filename, "r", encoding="utf-8") as file:
-            orders = json.load(file)
-    except FileNotFoundError:
-        print(f"Error: File '{args.filename}' was not found.")
-        return
-    except json.JSONDecodeError:
-        print(f"Error: File '{args.filename}' is not valid JSON.")
-        return
-
-    try:
-        customers, items = process_orders(orders)
-    except ValueError as error:
-        print(f"Error: {error}")
-        return
-
-    try:
-        save_json("customers.json", customers)
-        save_json("items.json", items)
-    except OSError as error:
-        print(f"Error saving output files: {error}")
-        return
-
-    print("Successfully created customers.json and items.json.")
+@app.get("/")
+def home():
+    """Display the API welcome message."""
+    return {"message": "Welcome to the Dosa Restaurant API"}
 
 
-if __name__ == "__main__":
-    main()
+@app.post(
+    "/customers",
+    response_model=CustomerResponse,
+    status_code=201
+)
+def create_customer(customer: Customer):
+    """Create a new customer."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO customers (name, phone)
+                    VALUES (?, ?)
+                    """,
+                    (customer.name, customer.phone)
+                )
+
+                customer_id = cursor.lastrowid
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Phone number already exists."
+            ) from error
+
+    return {
+        "id": customer_id,
+        "name": customer.name,
+        "phone": customer.phone
+    }
+
+
+@app.get(
+    "/customers/{customer_id}",
+    response_model=CustomerResponse
+)
+def get_customer(customer_id: int):
+    """Retrieve a customer by ID."""
+    with closing(get_connection()) as conn:
+        customer = conn.execute(
+            """
+            SELECT id, name, phone
+            FROM customers
+            WHERE id = ?
+            """,
+            (customer_id,)
+        ).fetchone()
+
+    if customer is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Customer not found."
+        )
+
+    return {
+        "id": customer[0],
+        "name": customer[1],
+        "phone": customer[2]
+    }
+
+
+@app.put(
+    "/customers/{customer_id}",
+    response_model=CustomerResponse
+)
+def update_customer(customer_id: int, customer: Customer):
+    """Update an existing customer."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                cursor = conn.execute(
+                    """
+                    UPDATE customers
+                    SET name = ?, phone = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        customer.name,
+                        customer.phone,
+                        customer_id
+                    )
+                )
+
+                if cursor.rowcount == 0:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Customer not found."
+                    )
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Phone number already exists."
+            ) from error
+
+    return {
+        "id": customer_id,
+        "name": customer.name,
+        "phone": customer.phone
+    }
+
+
+@app.delete(
+    "/customers/{customer_id}",
+    status_code=204
+)
+def delete_customer(customer_id: int):
+    """Delete a customer by ID."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                cursor = conn.execute(
+                    "DELETE FROM customers WHERE id = ?",
+                    (customer_id,)
+                )
+
+                if cursor.rowcount == 0:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Customer not found."
+                    )
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot delete a customer with existing orders."
+            ) from error
+
+    return Response(status_code=204)

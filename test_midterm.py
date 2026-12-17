@@ -1,7 +1,7 @@
 
 import unittest
 
-from main import is_valid_phone, process_orders
+from midterm import is_valid_phone, process_orders
 
 
 class TestOrderProcessor(unittest.TestCase):
