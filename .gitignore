@@ -1,2 +1,24 @@
+
+# Virtual environment
+.venv/
+venv/
+
+# Python cache
 __pycache__/
-*.py[cod]
+*.pyc
+
+# Testing cache
+.pytest_cache/
+.coverage
+
+# SQLite database
+db.sqlite
+db.sqlite-journal
+db.sqlite-wal
+db.sqlite-shm
+
+# Environment variables
+.env
+
+# VS Code settings
+.vscode/
