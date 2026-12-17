@@ -15,6 +15,7 @@ app = FastAPI(
 )
 
 
+# Customer models
 class Customer(BaseModel):
     name: str = Field(min_length=1)
     phone: str = Field(pattern=r"^[0-9]{3}-[0-9]{3}-[0-9]{4}$")
@@ -24,12 +25,24 @@ class CustomerResponse(Customer):
     id: int
 
 
+# Item models
+class Item(BaseModel):
+    name: str = Field(min_length=1)
+    price: float = Field(ge=0, allow_inf_nan=False)
+
+
+class ItemResponse(Item):
+    id: int
+
+
+# Home endpoint
 @app.get("/")
 def home():
     """Display the API welcome message."""
     return {"message": "Welcome to the Dosa Restaurant API"}
 
 
+# Customer endpoints
 @app.post(
     "/customers",
     response_model=CustomerResponse,
@@ -157,6 +170,135 @@ def delete_customer(customer_id: int):
             raise HTTPException(
                 status_code=409,
                 detail="Cannot delete a customer with existing orders."
+            ) from error
+
+    return Response(status_code=204)
+
+
+# Item endpoints
+@app.post(
+    "/items",
+    response_model=ItemResponse,
+    status_code=201
+)
+def create_item(item: Item):
+    """Create a new menu item."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO items (name, price)
+                    VALUES (?, ?)
+                    """,
+                    (item.name, item.price)
+                )
+
+                item_id = cursor.lastrowid
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Item name already exists."
+            ) from error
+
+    return {
+        "id": item_id,
+        "name": item.name,
+        "price": item.price
+    }
+
+
+@app.get(
+    "/items/{item_id}",
+    response_model=ItemResponse
+)
+def get_item(item_id: int):
+    """Retrieve a menu item by ID."""
+    with closing(get_connection()) as conn:
+        item = conn.execute(
+            """
+            SELECT id, name, price
+            FROM items
+            WHERE id = ?
+            """,
+            (item_id,)
+        ).fetchone()
+
+    if item is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Item not found."
+        )
+
+    return {
+        "id": item[0],
+        "name": item[1],
+        "price": item[2]
+    }
+
+
+@app.put(
+    "/items/{item_id}",
+    response_model=ItemResponse
+)
+def update_item(item_id: int, item: Item):
+    """Update an existing menu item."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                cursor = conn.execute(
+                    """
+                    UPDATE items
+                    SET name = ?, price = ?
+                    WHERE id = ?
+                    """,
+                    (item.name, item.price, item_id)
+                )
+
+                if cursor.rowcount == 0:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Item not found."
+                    )
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Item name already exists."
+            ) from error
+
+    return {
+        "id": item_id,
+        "name": item.name,
+        "price": item.price
+    }
+
+
+@app.delete(
+    "/items/{item_id}",
+    status_code=204
+)
+def delete_item(item_id: int):
+    """Delete a menu item by ID."""
+    with closing(get_connection()) as conn:
+        try:
+            with conn:
+                cursor = conn.execute(
+                    "DELETE FROM items WHERE id = ?",
+                    (item_id,)
+                )
+
+                if cursor.rowcount == 0:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Item not found."
+                    )
+
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot delete an item used in existing orders."
             ) from error
 
     return Response(status_code=204)
